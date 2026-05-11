@@ -2,9 +2,32 @@
   <div class="main-app">
     <h1>📚 도서관 & 도서 통합 검색</h1>
 
+    <div class="global-search-container">
+      <div class="search-bar">
+        <span class="search-icon">🔍</span>
+        <input
+          v-model="globalSearchQuery"
+          @keyup.enter="onGlobalSearch"
+          placeholder="지역명이나 도서관 이름을 입력하세요 (예: 강남구, 두정도서관)"
+        />
+        <button @click="onGlobalSearch">검색</button>
+      </div>
+    </div>
     <section class="section">
-      <h2>📍 내 주변 도서관 ({{ currentRegion }} {{ currentCity }})</h2>
-      <button @click="getMyLocation" class="loc-btn">현재 위치로 찾기</button>
+      <div class="location-header">
+        <h2>
+          📍 {{ isSearching ? '검색 결과' : '내 주변 도서관' }} ({{
+            displayRegion
+          }})
+        </h2>
+        <button v-if="isSearching" @click="resetLocation" class="reset-btn">
+          내 주변 다시 찾기
+        </button>
+      </div>
+
+      <button v-if="!isSearching" @click="getMyLocation" class="loc-btn">
+        현재 위치로 찾기
+      </button>
 
       <div class="list-container">
         <div
@@ -68,19 +91,61 @@ import { ref, onMounted } from 'vue';
 import axios from 'axios';
 import { useRouter } from 'vue-router';
 
+const globalSearchQuery = ref('');
 const libraries = ref([]);
+const isSearching = ref(false); // 검색 상태인지 확인
 const books = ref([]);
 const bookQuery = ref('');
 const currentRegion = ref('위치 파악 중...');
 const currentCity = ref(''); // '천안시', '강서구' 등 저장
 const router = useRouter();
+const displayRegion = ref(''); // 현재 보여지는 지역 텍스트
 
 // 화면에 노출할 도서관 개수 상태
 const visibleCount = ref(5);
 
+const areaCodeMap = {
+  서울: '11',
+  서울특별시: '11',
+  부산: '21',
+  부산광역시: '21',
+  대구: '22',
+  대구광역시: '22',
+  인천: '23',
+  인천광역시: '23',
+  광주: '24',
+  광주광역시: '24',
+  대전: '25',
+  대전광역시: '25',
+  울산: '26',
+  울산광역시: '26',
+  세종: '29',
+  세종특별자치시: '29',
+  경기: '31',
+  경기도: '31',
+  강원: '32',
+  강원도: '32',
+  충북: '33',
+  충청북도: '33',
+  충남: '34',
+  충청남도: '34',
+  전북: '35',
+  전라북도: '35',
+  전남: '36',
+  전라남도: '36',
+  경북: '37',
+  경상북도: '37',
+  경남: '38',
+  경상남도: '38',
+  제주: '39',
+  제주특별자치도: '39',
+};
+
 // [기능] 내 위치 가져오기 및 주소 변환
 const getMyLocation = () => {
   visibleCount.value = 5;
+  // 1. 현재 위치 찾기를 누르면 검색 상태를 해제합니다.
+  isSearching.value = false;
   navigator.geolocation.getCurrentPosition(async (pos) => {
     const { longitude, latitude } = pos.coords;
     try {
@@ -95,6 +160,9 @@ const getMyLocation = () => {
 
       currentRegion.value = region1;
       currentCity.value = region2; // 상세 구역 저장
+
+      // ✨ 추가: 현재 위치를 상단 헤더에 표시
+      displayRegion.value = `${region1} ${region2}`;
 
       // 2. 도서관 목록 가져오기 및 필터링 실행
       fetchLibraries(region1, region2);
@@ -111,39 +179,63 @@ const fetchLibraries = async (r1, r2) => {
     const res = await axios.get(
       `http://localhost:8080/api/libraries?region=${r1}`,
     );
-    const allData = res.data.data || [];
+    // 백엔드 응답 구조에 따라 유연하게 대처
+    const allData = res.data.data || res.data || [];
 
-    // [중요] 데이터가 실제로 어떻게 생겼는지 콘솔에서 확인합니다.
-    if (allData.length > 0) {
-      console.log('데이터 1개 샘플:', allData[0]);
-      console.log('데이터 전체 개수:', allData.length);
-    } else {
-      console.error('백엔드에서 가져온 데이터가 아예 비어있습니다.');
-    }
-
-    // [개선된 필터링] 필드명에 상관없이 모든 텍스트에서 지역명을 찾습니다.
-    const provinceSearch = r1 === '충남' ? '충청남도' : r1;
+    // [개선된 필터링]
+    const provinceSearch = r1.substring(0, 2); // '충청남도' -> '충남'
     const citySearch = r2 ? r2.split(' ')[0] : '';
 
-    let filtered = allData.filter((lib) => {
-      // lib 객체의 모든 값을 문자열로 합쳐서 검색 (필드명 몰라도 검색 가능)
-      const allValues = JSON.stringify(lib);
-      return allValues.includes(provinceSearch) || allValues.includes('충남');
+    libraries.value = allData.filter((lib) => {
+      // 로그에서 확인한 필드명인 '행정구역', '시군구'를 활용
+      const region = String(lib.행정구역 || '');
+      const city = String(lib.시군구 || '');
+      const name = String(lib.도서관명 || '');
+
+      const matchProvince =
+        region.includes(provinceSearch) ||
+        provinceSearch.includes(region.substring(0, 2));
+      const matchCity = city.includes(citySearch) || citySearch.includes(city);
+
+      return matchProvince && matchCity;
     });
 
-    // 시/군 단위로 한 번 더 필터링
-    if (citySearch && filtered.length > 0) {
-      const cityFiltered = filtered.filter((lib) =>
-        JSON.stringify(lib).includes(citySearch),
-      );
-      if (cityFiltered.length > 0) filtered = cityFiltered;
-    }
-
-    libraries.value = filtered;
-    console.log(`최종 필터링 결과: ${libraries.value.length}건`);
+    console.log(`내 주변 필터링 결과: ${libraries.value.length}건`);
   } catch (e) {
     console.error('데이터 로딩 중 오류:', e);
   }
+};
+
+// [기능] 전국 도서관 검색 실행
+const onGlobalSearch = async () => {
+  if (!globalSearchQuery.value.trim()) return;
+
+  visibleCount.value = 5;
+  isSearching.value = true;
+  displayRegion.value = globalSearchQuery.value;
+
+  try {
+    const res = await axios.get(
+      `http://localhost:8080/api/libraries/search?keyword=${globalSearchQuery.value}`,
+    );
+
+    // [수정] 백엔드에서 ResponseEntity<List>로 보내면 res.data가 바로 배열입니다.
+    // 만약 기존처럼 .data.data 구조가 아니라면 아래처럼 수정해야 합니다.
+    const resultData = res.data.data || res.data;
+    libraries.value = Array.isArray(resultData) ? resultData : [];
+
+    console.log(`검색된 도서관 수: ${libraries.value.length}건`);
+  } catch (e) {
+    console.error('도서관 검색 실패', e);
+    libraries.value = [];
+  }
+};
+
+// [기능] 검색 초기화 및 내 위치로 복귀
+const resetLocation = () => {
+  isSearching.value = false;
+  globalSearchQuery.value = '';
+  getMyLocation(); // 다시 현재 위치 기반으로 로드
 };
 
 // [기능] 더보기 버튼 클릭 시 5개씩 추가
@@ -321,5 +413,59 @@ onMounted(() => {
   text-align: center;
   color: #999;
   margin-top: 20px;
+}
+.global-search-container {
+  margin: 20px 0 30px 0;
+}
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  background: #f8f9fa;
+  padding: 5px 15px;
+  border-radius: 15px;
+  border: 2px solid #e9ecef;
+  transition: all 0.2s;
+}
+
+.search-bar:focus-within {
+  border-color: #4a90e2;
+  background: white;
+  box-shadow: 0 4px 12px rgba(74, 144, 226, 0.1);
+}
+
+.search-bar input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 12px;
+  font-size: 1rem;
+  outline: none;
+}
+
+.search-bar button {
+  background: #333;
+  color: white;
+  border: none;
+  padding: 8px 20px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.location-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.reset-btn {
+  background: none;
+  border: 1px solid #dee2e6;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  cursor: pointer;
 }
 </style>
