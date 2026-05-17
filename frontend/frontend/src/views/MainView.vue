@@ -91,6 +91,8 @@ import { ref, onMounted } from 'vue';
 import axios from 'axios';
 import { useRouter } from 'vue-router';
 
+const userCoords = ref({ lat: null, lng: null });
+
 const globalSearchQuery = ref('');
 const libraries = ref([]);
 const isSearching = ref(false); // 검색 상태인지 확인
@@ -148,6 +150,10 @@ const getMyLocation = () => {
   isSearching.value = false;
   navigator.geolocation.getCurrentPosition(async (pos) => {
     const { longitude, latitude } = pos.coords;
+
+    // ⭐ 현재 좌표 저장
+    userCoords.value = { lat: latitude, lng: longitude };
+
     try {
       // 1. 백엔드 호출 (카카오 주소 변환)
       const res = await axios.get(
@@ -262,11 +268,16 @@ const onSearchBooks = async () => {
     alert('도서 검색 중 오류가 발생했습니다.');
   }
 };
-// 도서관 상세 페이지
+// [기능] 도서관 상세 페이지 이동
 const goToDetail = (lib) => {
-  // 데이터를 세션스토리지에 잠시 저장 (상세 페이지에서 꺼내 쓰기 위함)
+  // 1. 도서관 정보 저장
   sessionStorage.setItem('selectedLibrary', JSON.stringify(lib));
-  // 상세 페이지로 이동
+
+  // 2. ⭐ 출발지(내 현재 위치) 정보도 세션에 함께 저장합니다.
+  if (userCoords.value.lat && userCoords.value.lng) {
+    sessionStorage.setItem('userCoords', JSON.stringify(userCoords.value));
+  }
+
   router.push({ name: 'LibraryDetail', params: { name: lib.도서관명 } });
 };
 

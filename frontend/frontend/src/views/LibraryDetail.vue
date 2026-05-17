@@ -1,6 +1,6 @@
 <template>
   <div class="detail-container" v-if="library">
-    <div class="info-card" v-if="library">
+    <div class="info-card">
       <button @click="$router.back()" class="back-btn">⬅ 뒤로 가기</button>
 
       <h2 class="lib-name">{{ library.도서관명 }}</h2>
@@ -25,9 +25,9 @@
           <div class="icon-circle">🗓️</div>
           <div class="status-text">
             <span class="status-label">휴관일</span>
-            <span class="status-value">{{
-              naruLibInfo?.closed || library.휴관일 || '정보 없음'
-            }}</span>
+            <span class="status-value">
+              {{ naruLibInfo?.closed || library.휴관일 || '정보 없음' }}
+            </span>
           </div>
         </div>
 
@@ -35,36 +35,28 @@
           <div class="icon-circle">📞</div>
           <div class="status-text">
             <span class="status-label">전화번호</span>
-            <span class="status-value">{{
-              kakaoInfo?.phone ||
-              naruLibInfo?.tel ||
-              library.전화번호 ||
-              '정보 없음'
-            }}</span>
+            <span class="status-value">
+              {{
+                kakaoInfo?.phone ||
+                naruLibInfo?.tel ||
+                library.전화번호 ||
+                '정보 없음'
+              }}
+            </span>
           </div>
         </div>
       </div>
 
-      <div class="link-section">
-        <h3 class="section-title">🔗 관련 링크</h3>
-        <div class="link-buttons">
-          <a
-            v-if="library.홈페이지주소"
-            :href="formatUrl(library.홈페이지주소)"
-            target="_blank"
-            class="action-link-btn official"
-          >
-            공식 홈페이지 방문
-          </a>
-          <a
-            v-if="kakaoInfo?.place_url"
-            :href="kakaoInfo.place_url"
-            target="_blank"
-            class="action-link-btn kakao"
-          >
-            카카오맵 상세 정보 🗺️
-          </a>
-        </div>
+      <div class="route-section">
+        <h3>📍 현재 위치에서 오는 길</h3>
+        <p class="route-tip">
+          현재 위치로부터 {{ library.도서관명 }}까지 실시간 교통정보가 반영된
+          추천 경로를 확인하세요.
+        </p>
+
+        <button @click="openKakaoMapRoute" class="kakaomap-btn">
+          <span class="btn-icon">📍</span> 카카오맵에서 대중교통 경로 확인
+        </button>
       </div>
     </div>
 
@@ -108,6 +100,7 @@
             검색 결과 더보기 +
           </button>
         </div>
+
         <p v-if="hasSearched && internalBooks.length === 0" class="no-result">
           검색 결과가 없습니다.
         </p>
@@ -122,12 +115,14 @@ import axios from 'axios';
 
 const library = ref(null);
 const kakaoInfo = ref(null);
-const naruLibInfo = ref(null); // 정보나루 도서관 상세정보
+const naruLibInfo = ref(null);
 const inLibraryQuery = ref('');
 const internalBooks = ref([]);
-const visibleCount = ref(5); // 더보기 개수 제어
-const hasSearched = ref(false); // 검색 여부 확인
-const targetLibCode = ref(''); // 정보나루용 도서관 코드
+const visibleCount = ref(5);
+const hasSearched = ref(false);
+const targetLibCode = ref('');
+const userCoords = ref(null);
+const mapUrl = ref('');
 
 // 지역 매핑 테이블
 const areaCodeMap = {
@@ -155,9 +150,11 @@ const areaCodeMap = {
 const fetchKakaoDetail = async (libName) => {
   try {
     const res = await axios.get(
-      `http://localhost:8080/api/library/kakao?name=${libName}`,
+      `http://localhost:8080/api/library/kakao?name=${encodeURIComponent(libName)}`,
     );
-    if (res.data.documents?.length > 0) kakaoInfo.value = res.data.documents[0];
+    if (res.data.documents?.length > 0) {
+      kakaoInfo.value = res.data.documents[0];
+    }
   } catch (e) {
     console.error('카카오 로드 실패', e);
   }
@@ -166,25 +163,12 @@ const fetchKakaoDetail = async (libName) => {
 // 2. 정보나루 도서관 코드 및 상세정보 가져오기
 const fetchNaruInfo = async () => {
   try {
-    // [수정] library.value가 없거나 주소가 없을 경우를 대비한 방어 로직
-    if (!library.value || !library.value.주소) {
-      console.warn('도서관 주소 정보가 없습니다. 세션 데이터를 재확인합니다.');
-      const data = sessionStorage.getItem('selectedLibrary');
-      if (data) {
-        library.value = JSON.parse(data);
-      } else {
-        return; // 데이터가 아예 없으면 중단
-      }
-    }
+    if (!library.value || !library.value.주소) return;
 
-    // [수정] 주소에서 첫 번째 단어(충남, 서울 등)를 안전하게 추출
     const fullAddress = library.value.주소 || '';
     const province = fullAddress.split(' ')[0] || '충남';
-
-    const areaCode = areaCodeMap[province] || '34'; // 매핑 실패 시 기본값 충남(34)
+    const areaCode = areaCodeMap[province] || '34';
     const libName = library.value.도서관명;
-
-    console.log(`정보나루 검색 시도: ${province}(${areaCode}), ${libName}`);
 
     const res = await axios.get(`http://localhost:8080/api/library/find-code`, {
       params: { areaCode, name: libName },
@@ -194,31 +178,23 @@ const fetchNaruInfo = async () => {
       const libData = res.data.response.libs[0].lib;
       naruLibInfo.value = libData;
       targetLibCode.value = libData.libCode;
-      console.log('정보나루 코드 매칭 성공:', targetLibCode.value);
-    } else {
-      console.warn('정보나루에서 해당 도서관 코드를 찾을 수 없습니다.');
     }
   } catch (e) {
     console.error('정보나루 코드 찾기 실패:', e);
   }
 };
+
 // 3. 도서관 내 도서 검색
 const searchInLibrary = async () => {
   if (!inLibraryQuery.value || !targetLibCode.value) {
     alert('도서관 코드를 로딩 중이거나 검색어가 없습니다.');
     return;
   }
-  visibleCount.value = 5; // 검색할 때마다 개수 초기화
+  visibleCount.value = 5;
   try {
     const res = await axios.get(`http://localhost:8080/api/library/books`, {
       params: { libCode: targetLibCode.value, keyword: inLibraryQuery.value },
     });
-
-    // [중요] 정보나루 응답 데이터 확인
-    const docs = res.data.response.docs || [];
-
-    // 데이터 가공: loanable 값이 "Yes", "Y", "대출가능" 등 어떻게 오는지 콘솔로 먼저 확인하세요.
-    console.log('검색된 첫번째 도서 데이터:', docs[0]?.doc);
     internalBooks.value = res.data.response.docs || [];
     hasSearched.value = true;
   } catch (e) {
@@ -226,77 +202,100 @@ const searchInLibrary = async () => {
   }
 };
 
+// 라이프사이클 마운트 (중복 로직 단일화 통합)
 onMounted(async () => {
-  const data = sessionStorage.getItem('selectedLibrary');
-  if (data) {
-    library.value = JSON.parse(data);
-    // 1. 카카오 상세 정보 가져오기
+  const savedLib = sessionStorage.getItem('selectedLibrary');
+  const savedCoords = sessionStorage.getItem('userCoords');
+
+  if (savedLib) {
+    library.value = JSON.parse(savedLib);
     if (library.value.도서관명) {
       fetchKakaoDetail(library.value.도서관명);
-      // 2. 주소 정보가 확실히 세팅된 후 정보나루 정보 가져오기
       await fetchNaruInfo();
     }
   }
+  if (savedCoords) {
+    userCoords.value = JSON.parse(savedCoords);
+  }
 });
+
+// 네이버 지도 통합 아웃링크 길찾기 함수
+const openKakaoMapRoute = async () => {
+  if (!library.value) return;
+
+  const destName = library.value.도서관명;
+  const encodeDest = encodeURIComponent(destName);
+
+  try {
+    // 1. [목적지] 카카오 API를 통해 도서관의 "진짜" 좌표 획득
+    const destRes = await axios.get(
+      `http://localhost:8080/api/library/kakao?name=${encodeDest}`,
+    );
+
+    let destLat = null;
+    let destLng = null;
+
+    if (
+      destRes.data &&
+      destRes.data.documents &&
+      destRes.data.documents.length > 0
+    ) {
+      destLat = destRes.data.documents[0].y; // 도서관 위도
+      destLng = destRes.data.documents[0].x; // 도서관 경도
+    }
+
+    // 2. 내 현재 위치 좌표(출발지) 정보 확인
+    const hasUserCoords =
+      userCoords.value && userCoords.value.lat && userCoords.value.lng;
+
+    if (hasUserCoords && destLat && destLng) {
+      // 3. [출발지] 내 좌표를 카카오 API에 던져 실제 장소명(또는 주소명) 확보
+      const userParam = `${userCoords.value.lat},${userCoords.value.lng}`;
+      const startRes = await axios.get(
+        `http://localhost:8080/api/library/kakao?name=${encodeURIComponent(userParam)}`,
+      );
+
+      let startLat = userCoords.value.lat; // 36.787631
+      let startLng = userCoords.value.lng; // 127.115346
+      let startName = '내 위치';
+
+      if (
+        startRes.data &&
+        startRes.data.documents &&
+        startRes.data.documents.length > 0
+      ) {
+        const startPlace = startRes.data.documents[0];
+        // 카카오가 인증한 실제 건물명이나 행정구역 주소를 가져옵니다.
+        startName =
+          startPlace.place_name || startPlace.address_name || '내 위치';
+        startLat = startPlace.y;
+        startLng = startPlace.x;
+      }
+
+      const encodeStart = encodeURIComponent(startName);
+
+      // 🔥 [조장님이 가져다주신 공식 사이트 표준 패턴 100% 적용]
+      // 패턴: /link/from/출발명,위도,경도/to/도착명,위도,경도
+      // 이렇게 정석 규격으로 콤마(,)와 슬래시(/)를 배치하면 카카오맵 웹서버 방화벽 프리패스입니다.
+      // 출발지 칸 채우기 + 목적지 칸 채우기 + 지도 핀 꽂기 + 중간 시선 정렬까지 한 번에 끝납니다.
+      const url = `https://map.kakao.com/link/from/${encodeStart},${startLat},${startLng}/to/${encodeDest},${destLat},${destLng}`;
+
+      console.log('🎯 공식 패턴 적용 완료 URL:', url);
+      window.open(url, '_blank');
+    } else {
+      // 좌표 수집 실패 시 안전한 방어막 링크
+      window.open(`https://map.kakao.com/link/search/${encodeDest}`, '_blank');
+    }
+  } catch (error) {
+    console.error('카카오 공식 길찾기 연동 실패:', error);
+    window.open(`https://map.kakao.com/link/search/${encodeDest}`, '_blank');
+  }
+};
 
 const formatUrl = (url) => (url?.startsWith('http') ? url : `http://${url}`);
 </script>
 
 <style scoped>
-/* 기존 스타일 유지하며 아래 내용 추가 */
-.search-box {
-  display: flex;
-  gap: 10px;
-  margin-top: 15px;
-}
-.search-input {
-  flex: 1;
-  padding: 10px;
-  border: 1px solid #ddd;
-  border-radius: 8px;
-}
-.search-confirm-btn {
-  padding: 10px 20px;
-  background: #333;
-  color: white;
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.internal-book-card {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 15px 0;
-  border-bottom: 1px solid #eee;
-}
-.loan-status {
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 0.8rem;
-  background: #eee;
-}
-.loan-status.available {
-  background: #e8f5e9;
-  color: #2e7d32;
-  font-weight: bold;
-}
-.more-btn-container {
-  text-align: center;
-  margin-top: 20px;
-}
-.more-btn {
-  background: white;
-  border: 1px solid #ccc;
-  padding: 10px 20px;
-  border-radius: 20px;
-  cursor: pointer;
-}
-.no-result {
-  text-align: center;
-  color: #999;
-  margin-top: 20px;
-}
 .detail-container {
   max-width: 600px;
   margin: 0 auto;
@@ -350,7 +349,6 @@ const formatUrl = (url) => (url?.startsWith('http') ? url : `http://${url}`);
   padding: 15px;
   background: #f8f9fa;
   border-radius: 15px;
-  transition: transform 0.2s;
 }
 
 .icon-circle {
@@ -381,51 +379,145 @@ const formatUrl = (url) => (url?.startsWith('http') ? url : `http://${url}`);
   font-weight: 600;
 }
 
-/* 링크 섹션 디자인 */
-.link-section {
-  border-top: 1px solid #f1f3f5;
-  padding-top: 20px;
+/* 길찾기 섹션 디자인 추가 */
+.route-section {
+  background: #f8f9fa;
+  padding: 20px;
+  border-radius: 12px;
+  margin-bottom: 20px;
+  border: 1px solid #edf2f7;
 }
-
-.section-title {
-  font-size: 1.1rem;
-  color: #495057;
+.route-tip {
+  font-size: 0.9rem;
+  color: #666;
   margin-bottom: 15px;
 }
-.link-buttons {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 
-.action-link-btn {
-  flex: 1;
-  text-align: center;
-  text-decoration: none;
+.route-btn.transit-naver {
+  background-color: #03c75a;
+  width: 100%;
   padding: 12px;
-  border-radius: 12px;
-  font-size: 0.9rem;
-  font-weight: 600;
-  transition: opacity 0.2s;
-}
-
-.action-link-btn.official {
-  background: #4a90e2;
+  border: none;
+  border-radius: 8px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background 0.2s;
   color: white;
 }
-.action-link-btn.kakao {
-  background: #fee500;
-  color: #191919;
-}
-.action-link-btn:hover {
-  opacity: 0.85;
+.route-btn.transit-naver:hover {
+  background-color: #17b752;
 }
 
-/* 도서 검색 섹션 간략화 */
+/* 도서 검색 섹션 */
 .book-search-section {
   background: white;
   border-radius: 20px;
   padding: 25px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+}
+.search-box {
+  display: flex;
+  gap: 10px;
+  margin-top: 15px;
+}
+.search-input {
+  flex: 1;
+  padding: 10px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+.search-confirm-btn {
+  padding: 10px 20px;
+  background: #333;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.internal-book-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px 0;
+  border-bottom: 1px solid #eee;
+}
+.loan-status {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  background: #eee;
+}
+.loan-status.available {
+  background: #e8f5e9;
+  color: #2e7d32;
+  font-weight: bold;
+}
+.more-btn-container {
+  text-align: center;
+  margin-top: 20px;
+}
+.more-btn {
+  background: white;
+  border: 1px solid #ccc;
+  padding: 10px 20px;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.no-result {
+  text-align: center;
+  color: #999;
+  margin-top: 20px;
+}
+.kakaomap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px; /* 아이콘과 글자 사이 간격 */
+
+  /* 카카오 시그니처 컬러셋 */
+  background-color: #fee500;
+  color: #191919;
+
+  /* 형태 정의 */
+  padding: 12px 24px;
+  font-size: 15px;
+  font-weight: 600; /* 글자 두껍게 */
+  border: none;
+  border-radius: 30px; /* 요즘 유행하는 알약 모양 라운딩 */
+
+  /* 마우스 반응형 애니메이션을 위한 설정 */
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(254, 229, 0, 0.2);
+  transition: all 0.2s ease-in-out;
+}
+
+/* 마우스를 올렸을 때 (Hover 효과) */
+.kakaomap-btn:hover {
+  background-color: #fad400; /* 살짝 어두워짐 */
+  transform: translateY(-2px); /* 위로 부드럽게 슥 올라가는 효과 */
+  box-shadow: 0 6px 20px rgba(254, 229, 0, 0.35); /* 그림자 진해짐 */
+}
+
+/* 클릭하는 순간 (Active 효과) */
+.kakaomap-btn:active {
+  transform: translateY(0); /* 다시 원래 위치로 내려옴 */
+  box-shadow: 0 2px 8px rgba(254, 229, 0, 0.2);
+}
+
+/* 아이콘 둥실둥실 애니메이션 효과 (시연할 때 시선 강탈용) */
+.btn-icon {
+  font-size: 16px;
+  display: inline-block;
+  animation: bounce 2s infinite;
+}
+
+@keyframes bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
 }
 </style>
